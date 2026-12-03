@@ -626,11 +626,15 @@ impl MainScreen {
     fn valorant_summary(&self, a: &Account, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let Some(v) = crate::val::info(a).cloned() else {
-            return v_flex().pt(px(18.)).gap(px(6.)).child(caps("VALORANT", &p)).child(
-                div().text_size(px(13.)).text_color(p.text_2).child(
+            return v_flex()
+                .pt(px(18.))
+                .gap(px(6.))
+                .child(caps("VALORANT", &p))
+                .child(div().text_size(px(13.)).text_color(p.text_2).child(
                     "Todavía no hay datos de VALORANT de esta cuenta. Entra con ella al Riot Client, o aprieta Actualizar si ya la abriste alguna vez en el LoL.",
-                ),
-            );
+                ))
+                // Por qué la lectura automática no guardó nada (si falló).
+                .when_some(crate::val::last_status(), |d, s| d.child(div().text_size(px(12.5)).text_color(p.gold_hi).child(format!("Última lectura: {s}"))));
         };
         let color = crate::val::tier_color(v.tier);
         let pct = (v.rr.clamp(0, 100) as f32) / 100.;

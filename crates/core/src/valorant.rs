@@ -75,6 +75,24 @@ fn remote_client_version() -> Option<String> {
     v["data"]["riotClientVersion"].as_str().map(str::to_string)
 }
 
+/// Región y shard de los parámetros con que el Riot Client lanzó Valorant (solo con el juego
+/// abierto): -ares-deployment=latam y -config-endpoint=https://shared.na.a.pvp.net.
+fn region_from_running_game(conn: &crate::lcu::Conn) -> Option<(String, String)> {
+    let (status, v) = lcu().raw_request(conn, "GET", "/product-session/v1/external-sessions", None).ok()?;
+    if status != 200 {
+        return None;
+    }
+    let session = v.as_object()?.values().find(|s| s["productId"] == "valorant")?;
+    let args: Vec<&str> = session["launchConfiguration"]["arguments"].as_array()?.iter().filter_map(|a| a.as_str()).collect();
+    let region = args.iter().find_map(|a| a.strip_prefix("-ares-deployment="))?.to_string();
+    let shard = args.iter().find_map(|a| a.strip_prefix("-config-endpoint=https://shared."))?.split('.').next()?.to_string();
+    Some((region, shard))
+}
+
+/// Últimos región, shard y versión que sirvieron: el registro de Valorant se reescribe al abrir el
+/// juego y por un rato no los trae.
+static LAST_GOOD: std::sync::Mutex<Option<(String, String, String)>> = std::sync::Mutex::new(None);
+
 /// Abre la sesión con la cuenta que tiene el Riot Client. `server` (de la cuenta) sirve de respaldo
 /// para la región si Valorant nunca se abrió en este PC.
 pub fn session(server_hint: Option<&str>) -> Result<Session, String> {
@@ -89,14 +107,17 @@ pub fn session(server_hint: Option<&str>) -> Result<Session, String> {
         return Err("El Riot Client no entregó la sesión".into());
     }
     let (region_shard, version) = log_info(&shooter_log());
-    let (region, shard) = match region_shard {
-        Some(rs) => rs,
-        None => {
-            let (r, s) = server_hint.and_then(region_for_server).ok_or("No sé la región de Valorant: abre VALORANT una vez")?;
-            (r.to_string(), s.to_string())
-        }
-    };
-    let client_version = version.or_else(remote_client_version).ok_or("No sé la versión de Valorant: abre VALORANT una vez")?;
+    let last = LAST_GOOD.lock().unwrap().clone();
+    let (region, shard) = region_shard
+        .or_else(|| region_from_running_game(&conn))
+        .or_else(|| last.as_ref().map(|(r, s, _)| (r.clone(), s.clone())))
+        .or_else(|| server_hint.and_then(region_for_server).map(|(r, s)| (r.to_string(), s.to_string())))
+        .ok_or("No sé la región de Valorant: abre VALORANT una vez")?;
+    let client_version = version
+        .or_else(|| last.map(|(_, _, v)| v))
+        .or_else(remote_client_version)
+        .ok_or("No sé la versión de Valorant: abre VALORANT una vez")?;
+    *LAST_GOOD.lock().unwrap() = Some((region.clone(), shard.clone(), client_version.clone()));
     Ok(Session { access_token, entitlement, puuid, region, shard, client_version })
 }
 

@@ -14,6 +14,17 @@ use sv_core::valorant::{self, Tier};
 
 static MODE: AtomicBool = AtomicBool::new(false);
 static TIERS: RwLock<Vec<Tier>> = RwLock::new(Vec::new());
+/// Resultado de la última lectura automática (para mostrarlo en el detalle si algo falla).
+static LAST_STATUS: RwLock<Option<String>> = RwLock::new(None);
+
+/// Qué pasó en la última lectura de la cuenta con sesión, si no se pudo guardar.
+pub fn last_status() -> Option<String> {
+    LAST_STATUS.read().unwrap().clone()
+}
+
+fn set_status(text: Option<String>) {
+    *LAST_STATUS.write().unwrap() = text;
+}
 
 /// ¿Está el modo Valorant (VALORANT elegido junto a Jugar)?
 pub fn active() -> bool {
@@ -89,6 +100,8 @@ pub fn read_current(vault: Entity<Vault>, manual: bool, window: &mut Window, cx:
                 let (puuid, info) = match res {
                     Ok(r) => r,
                     Err(e) => {
+                        set_status(Some(e.clone()));
+                        window.refresh();
                         if manual {
                             window.push_notification(Notification::error(e), cx);
                         }
@@ -103,6 +116,8 @@ pub fn read_current(vault: Entity<Vault>, manual: bool, window: &mut Window, cx:
                 if id.is_none() && std::env::var("SV_DEV_VALORANT").is_ok() {
                     id = vault.read(cx).store.data().and_then(|d| d.accounts.first().map(|a| a.id.clone()));
                 }
+                set_status(id.is_none().then(|| format!("{name} está abierta en el Riot Client pero no está guardada en tu bóveda")));
+                window.refresh();
                 match id {
                     Some(id) => {
                         let res = vault.update(cx, |v, cx| v.change(cx, |s| s.set_valorant(&id, info)));
