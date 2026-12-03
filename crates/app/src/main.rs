@@ -20,6 +20,7 @@ mod tabs;
 mod tools_dialog;
 mod theme;
 mod ui;
+mod val;
 mod wheel;
 
 use gpui_kit::component::TitleBar;

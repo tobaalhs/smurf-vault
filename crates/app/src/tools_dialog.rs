@@ -437,7 +437,7 @@ impl Render for ToolsPanel {
         let refresh_all = tool(
             Icon::new(IconName::RefreshCw),
             "Actualizar todas",
-            "Rangos y datos de todas tus cuentas con la API de Riot, sin abrir el juego.",
+            "Rangos de todas tus cuentas sin abrir el juego: LoL con la API de Riot, y VALORANT con la sesión del Riot Client.",
             None,
             Some(
                 v_flex()
@@ -464,6 +464,15 @@ impl Render for ToolsPanel {
                             .loading(busy)
                             .on_click(move |_, window, cx| crate::client::refresh_riot(riot.clone(), None, window, cx)),
                     )
+                    .child({
+                        let val = self.vault.clone();
+                        Button::new("tools-refresh-valorant")
+                            .w_full()
+                            .label("Actualizar rangos de VALORANT")
+                            .tooltip("Con el Riot Client y una sesión iniciada, lee el rango de VALORANT de todas tus cuentas (sin API key)")
+                            .loading(busy)
+                            .on_click(move |_, window, cx| crate::val::refresh(val.clone(), None, window, cx))
+                    })
                     .into_any_element(),
             ),
             &p,

@@ -148,10 +148,16 @@ impl AppView {
         let lock = cx.new(|cx| LockScreen::new(vault.clone(), window, cx));
         let t = vault.read(cx).store.config.translucency;
         remember_translucency(&vault.read(cx).store.config);
+        crate::val::sync_mode(&vault.read(cx).store.config.play_game);
+        crate::val::load_tiers(vault.read(cx).store.paths.dir.clone(), cx);
         apply_translucency(t, window);
         // Otras vistas piden ir a una página (un chip, la paleta…) a través del estado compartido.
         let vault_sub = cx.observe_in(&vault, window, |this: &mut Self, vault, window, cx| {
             if remember_translucency(&vault.read(cx).store.config) {
+                window.refresh();
+            }
+            // Cambió el juego elegido: la lista y el detalle pasan al modo Valorant o vuelven al LoL.
+            if crate::val::sync_mode(&vault.read(cx).store.config.play_game) {
                 window.refresh();
             }
             if let Some(page) = vault.update(cx, |v, _| v.go_to.take()) {

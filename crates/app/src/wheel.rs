@@ -195,6 +195,22 @@ fn item_content(a: &Account, s: f32, saved: bool, p: &Palette, cx: &App) -> Div 
             .child(Icon::new(IconName::Ban).size(px(14. * s)))
             .child(div().text_size(px(13. * s)).font_weight(FontWeight::BOLD).child(short))
             .into_any_element()
+    } else if crate::val::active() {
+        // Modo Valorant: su rango y RR.
+        match a.valorant.as_ref() {
+            Some(v) if v.tier > 0 => h_flex()
+                .gap(px(6. * s))
+                .child(
+                    v_flex()
+                        .items_end()
+                        .child(div().text_size(px(13. * s)).font_weight(FontWeight::BOLD).text_color(crate::val::tier_color(v.tier)).child(crate::val::tier_name(v.tier)))
+                        .child(div().text_size(px(11.5 * s)).text_color(p.muted).child(format!("{} RR", v.rr))),
+                )
+                .when_some(crate::val::tier_icon(v.tier), |d, icon| d.child(img(icon).size(px(32. * s)).object_fit(ObjectFit::Contain)))
+                .into_any_element(),
+            Some(_) => div().text_size(px(13. * s)).font_weight(FontWeight::BOLD).text_color(p.muted).child("Sin rango").into_any_element(),
+            None => div().text_size(px(12. * s)).text_color(p.muted).child("Sin datos de VALORANT").into_any_element(),
+        }
     } else if let Some(r) = top_rank(a) {
         h_flex()
             .gap(px(6. * s))
@@ -242,7 +258,7 @@ fn scaled_avatar(a: &Account, size: f32, cx: &App) -> Div {
         .size(px(size))
         .flex_none()
         .child(ui::avatar_circle(a, size, false, cx))
-        .when_some(a.level, |d, lvl| d.child(ui::level_badge(lvl, size, cx)))
+        .when_some(ui::shown_level(a), |d, lvl| d.child(ui::level_badge(lvl, size, cx)))
 }
 
 impl MainScreen {

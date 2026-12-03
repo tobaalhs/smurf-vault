@@ -281,6 +281,49 @@ impl Store {
         Ok(env)
     }
 
+    // ---------- Valorant ----------
+
+    /// La cuenta guardada de un PUUID de Riot (por su Valorant ya leído o la vinculada en el LoL) o,
+    /// si no, por su Riot ID (Nombre#TAG, sin importar mayúsculas).
+    pub fn find_valorant(&self, puuid: &str, game_name: &str, tag_line: &str) -> Option<String> {
+        let accounts = &self.data()?.accounts;
+        let by_puuid = accounts.iter().find(|a| a.valorant.as_ref().is_some_and(|v| v.puuid == puuid) || a.owns_puuid(puuid));
+        if let Some(a) = by_puuid {
+            return Some(a.id.clone());
+        }
+        if game_name.is_empty() {
+            return None;
+        }
+        let same = |a: &&Account| norm(&a.game_name) == norm(game_name) && norm(&a.tag_line) == norm(tag_line);
+        let matches: Vec<&Account> = accounts.iter().filter(same).collect();
+        (matches.len() == 1).then(|| matches[0].id.clone())
+    }
+
+    /// Guarda lo leído de Valorant en la cuenta. Lo que no se pudo leer (tarjeta, nivel, partidas)
+    /// conserva lo anterior.
+    pub fn set_valorant(&mut self, id: &str, mut info: crate::model::ValorantInfo) -> Result<(), String> {
+        let s = self.need()?;
+        let a = s.data.accounts.iter_mut().find(|a| a.id == id).ok_or("No existe esa cuenta")?;
+        if let Some(old) = &a.valorant {
+            if info.card_id.is_none() {
+                info.card_id = old.card_id.clone();
+            }
+            if info.level.is_none() {
+                info.level = old.level;
+            }
+            if info.matches.is_empty() {
+                info.matches = old.matches.clone();
+            }
+            if info.game_name.is_empty() {
+                info.game_name = old.game_name.clone();
+                info.tag_line = old.tag_line.clone();
+            }
+        }
+        info.updated_at = Some(now_iso());
+        a.valorant = Some(info);
+        Ok(())
+    }
+
     // ---------- abrir sin contraseña ----------
 
     /// ¿Está activado abrir la bóveda sin contraseña en este PC?

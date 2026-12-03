@@ -29,6 +29,41 @@ pub struct Rank {
     pub extra: Map<String, Value>,
 }
 
+/// Valorant de una cuenta: rango del acto en curso (0 = sin rango), RR, victorias y partidas del
+/// acto, mejor rango que tuvo, y de la cuenta con sesión, tarjeta, nivel y últimas partidas.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ValorantInfo {
+    pub tier: i64,
+    pub rr: i64,
+    pub wins: i64,
+    pub games: i64,
+    pub leaderboard_rank: i64,
+    pub peak_tier: i64,
+    pub season_id: String,
+    /// RR ganado o perdido en la última partida del acto.
+    pub last_rr: Option<i64>,
+    pub game_name: String,
+    pub tag_line: String,
+    pub card_id: Option<String>,
+    pub level: Option<i64>,
+    pub region: String,
+    /// PUUID con el que se leyó (el de la cuenta Riot).
+    pub puuid: String,
+    pub matches: Vec<ValorantMatch>,
+    pub updated_at: Option<String>,
+}
+
+/// Una partida competitiva de Valorant: inicio (ms), RR ganado o perdido y rango después.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ValorantMatch {
+    pub start: i64,
+    pub rr_earned: i64,
+    pub tier_after: i64,
+    pub map_id: String,
+}
+
 /// Rango por cola. `None` = sin rango.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +153,9 @@ pub struct Account {
     pub ban: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favorite: Option<bool>,
+    /// Datos de Valorant (rango del acto, tarjeta, nivel…), si se leyeron alguna vez.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valorant: Option<ValorantInfo>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

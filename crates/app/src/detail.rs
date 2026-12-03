@@ -205,7 +205,7 @@ impl MainScreen {
             .when_some(frame, |d, (src, b, _)| {
                 d.child(img(src).absolute().left(b.origin.x).top(b.origin.y).w(b.size.width).h(b.size.height).object_fit(ObjectFit::Contain))
             })
-            .when_some(a.level, |d, lvl| d.child(ui::level_badge(lvl, 92., cx)));
+            .when_some(ui::shown_level(a), |d, lvl| d.child(ui::level_badge(lvl, 92., cx)));
 
         let name = h_flex().items_baseline().min_w_0().map(|d| {
             if a.game_name.is_empty() {
@@ -606,18 +606,126 @@ impl MainScreen {
                 )
                 .child(
                     subtle("refresh", Icon::new(IconName::RefreshCw), "Actualizar")
-                        .when(!tight, |b| b.tooltip("Lee rangos, historial y maestrías desde el cliente de LoL (esta cuenta tiene que estar abierta ahí)"))
-                        .loading(self.detecting)
-                        .on_click(cx.listener(move |this, _, window, cx| this.detect(true, Some(acc_id.clone()), window, cx))),
+                        .when(!tight && !crate::val::active(), |b| b.tooltip("Lee rangos, historial y maestrías desde el cliente de LoL (esta cuenta tiene que estar abierta ahí)"))
+                        .when(!tight && crate::val::active(), |b| b.tooltip("Lee el rango de VALORANT de esta cuenta (necesita el Riot Client con sesión iniciada)"))
+                        .loading(self.detecting || (crate::val::active() && self.vault.read(cx).riot_busy))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if crate::val::active() {
+                                crate::val::refresh(this.vault.clone(), Some(vec![acc_id.clone()]), window, cx);
+                            } else {
+                                this.detect(true, Some(acc_id.clone()), window, cx)
+                            }
+                        })),
                 )
                 .child(div().flex_1())
-                .when(!compact, |d| d.child(div().flex_shrink(1.).min_w_0().truncate().text_size(px(11.5)).text_color(p.muted).child(caption)))
+                .when(!compact && !crate::val::active(), |d| d.child(div().flex_shrink(1.).min_w_0().truncate().text_size(px(11.5)).text_color(p.muted).child(caption)))
             })
+    }
+
+    /// Resumen del modo Valorant: rango del acto con su RR, victorias, mejor rango, últimas partidas.
+    fn valorant_summary(&self, a: &Account, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let Some(v) = crate::val::info(a).cloned() else {
+            return v_flex().pt(px(18.)).gap(px(6.)).child(caps("VALORANT", &p)).child(
+                div().text_size(px(13.)).text_color(p.text_2).child(
+                    "Todavía no hay datos de VALORANT de esta cuenta. Entra con ella al Riot Client, o aprieta Actualizar si ya la abriste alguna vez en el LoL.",
+                ),
+            );
+        };
+        let color = crate::val::tier_color(v.tier);
+        let pct = (v.rr.clamp(0, 100) as f32) / 100.;
+        let winrate = if v.games > 0 { (v.wins * 100) / v.games } else { 0 };
+        let stats = if v.games > 0 { format!("{}V / {}P · {winrate}% victorias", v.wins, v.games) } else { "Sin partidas competitivas en este acto".to_string() };
+        let rank = h_flex()
+            .gap(px(14.))
+            .px(px(14.))
+            .py(px(12.))
+            .rounded(px(12.))
+            .bg(alpha(p.surface, 0.74))
+            .border_1()
+            .border_color(p.border_strong)
+            .when_some(crate::val::tier_icon(v.tier), |d, icon| d.child(img(icon).size(px(64.)).flex_none().object_fit(ObjectFit::Contain)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(3.))
+                    .child(caps("COMPETITIVO", &p))
+                    .child(
+                        h_flex()
+                            .items_baseline()
+                            .gap(px(8.))
+                            .child(div().text_size(px(21.)).font_weight(FontWeight::BOLD).text_color(color).child(crate::val::tier_name(v.tier)))
+                            .when(v.tier > 0, |d| d.child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text_2).child(format!("{} RR", v.rr))))
+                            .when_some(v.last_rr, |d, rr| {
+                                let up = rr >= 0;
+                                d.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(if up { p.ok } else { p.loss }).child(format!("{} {}{} RR", if up { "▲" } else { "▼" }, if up { "+" } else { "−" }, rr.abs())))
+                            }),
+                    )
+                    .child(div().text_size(px(12.)).text_color(p.muted).child(stats))
+                    .when(v.tier > 0, |d| {
+                        d.child(div().mt(px(4.)).h(px(4.)).w(px(260.)).rounded(px(4.)).bg(p.surface_3).child(div().h_full().w(relative(pct)).rounded(px(4.)).bg(color)))
+                    })
+                    .when(v.leaderboard_rank > 0, |d| d.child(div().text_size(px(12.)).text_color(p.text_2).child(format!("#{} en el ranking", v.leaderboard_rank)))),
+            )
+            .when(v.peak_tier > 0, |d| {
+                d.child(
+                    v_flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(caps("MEJOR RANGO", &p))
+                        .when_some(crate::val::tier_icon(v.peak_tier), |d, icon| d.child(img(icon).size(px(40.)).object_fit(ObjectFit::Contain)))
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(crate::val::tier_color(v.peak_tier)).child(crate::val::tier_name(v.peak_tier))),
+                )
+            });
+        let matches = (!v.matches.is_empty()).then(|| {
+            h_flex()
+                .gap(px(12.))
+                .mt(px(18.))
+                .flex_wrap()
+                .child(caps("ÚLTIMAS DE VALORANT", &p))
+                .child(h_flex().gap(px(5.)).children(v.matches.iter().take(10).map(|m| {
+                    let up = m.rr_earned >= 0;
+                    let c = if up { p.ok } else { p.loss };
+                    div()
+                        .w(px(46.))
+                        .h(px(28.))
+                        .rounded(px(6.))
+                        .bg(alpha(c, 0.12))
+                        .border_1()
+                        .border_color(alpha(c, 0.45))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(c)
+                        .child(format!("{}{}", if up { "+" } else { "−" }, m.rr_earned.abs()))
+                })))
+        });
+        let footer = [
+            v.level.map(|l| format!("Nivel {l}")),
+            (!v.game_name.is_empty()).then(|| format!("{}#{}", v.game_name, v.tag_line)),
+            v.updated_at.as_deref().map(|t| format!("Datos de {}", ui::ago(Some(t)))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        v_flex()
+            .pt(px(16.))
+            .pb(px(12.))
+            .pr(px(6.))
+            .child(div().max_w(px(780.)).child(rank))
+            .children(matches)
+            .child(div().mt(px(14.)).text_size(px(12.5)).text_color(p.text_2).child(footer))
     }
 
     pub(crate) fn detail(&mut self, a: &Account, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.vault.read(cx).store.session().and_then(|s| s.history.get(&a.id)).map(|m| m.len()).unwrap_or(0);
+        let val = crate::val::active();
         let body = match self.tab {
+            _ if val => self.valorant_summary(a, cx).into_any_element(),
             Tab::Summary => self.summary(a, cx).into_any_element(),
             Tab::History => self.history_tab(a, cx),
             Tab::Progress => self.progress_tab(a, cx),
@@ -631,7 +739,8 @@ impl MainScreen {
             .pl(px(22.))
             .pr(px(36.))
             .child(self.hero(a, cx))
-            .child(self.tabs(a, count, cx))
+            // Historial, progreso y campeones son del LoL.
+            .when(!val, |d| d.child(self.tabs(a, count, cx)))
             .child(div().id("detail-body").flex_1().min_h_0().overflow_y_scroll().child(body))
             .child(self.actions(a, window, cx))
     }

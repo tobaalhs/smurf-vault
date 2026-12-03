@@ -32,6 +32,10 @@ pub fn tier_color(tier: Option<&str>) -> Hsla {
 }
 
 pub fn account_tier_color(a: &Account) -> Hsla {
+    // En el modo Valorant, el color del rango de Valorant.
+    if crate::val::active() {
+        return crate::val::tier_color(a.valorant.as_ref().map(|v| v.tier).unwrap_or(0));
+    }
     tier_color(top_rank(a).map(|r| r.tier.as_str()))
 }
 
@@ -165,10 +169,23 @@ pub fn avatar_circle(a: &Account, size: f32, framed: bool, cx: &App) -> Div {
         .font_weight(FontWeight::BOLD)
         .text_size(px(size * 0.33))
         .when(size > 60., |d| d.shadow(vec![BoxShadow { inset: false, color: hsla(0., 0., 0., 0.5), offset: point(px(0.), px(10.)), blur_radius: px(30.), spread_radius: px(0.) }]));
+    // En el modo Valorant, la tarjeta de jugador (si se leyó).
+    if let Some(card) = a.valorant.as_ref().and_then(|v| v.card_id.clone()).filter(|_| crate::val::active()) {
+        return circle.child(img(SharedString::from(sv_core::valorant::card_url(&card))).size_full().rounded_full().object_fit(ObjectFit::Cover));
+    }
     match a.icon_id {
         // La imagen se recorta redonda ella misma (sin esto se ven sus esquinas cuadradas).
         Some(id) => circle.child(img(profile_icon_url(id)).size_full().rounded_full().object_fit(ObjectFit::Cover)),
         None => circle.child(initial),
+    }
+}
+
+/// Nivel a mostrar: el de Valorant en el modo Valorant, si no el del LoL.
+pub fn shown_level(a: &Account) -> Option<i64> {
+    if crate::val::active() {
+        a.valorant.as_ref().and_then(|v| v.level)
+    } else {
+        a.level
     }
 }
 
@@ -196,6 +213,10 @@ pub fn level_badge(level: i64, size: f32, cx: &App) -> Div {
 /// de su mejor rango. Devuelve (imagen, posición y tamaño respecto del avatar de 92 px, espacio extra arriba).
 pub fn crest_frame(a: &Account) -> Option<(SharedString, Bounds<Pixels>, f32)> {
     const AV: f32 = 92.0;
+    // Los marcos son del LoL.
+    if crate::val::active() {
+        return None;
+    }
     if a.crest.as_ref().and_then(|c| c["type"].as_str()) == Some("level") {
         let theme = a.crest.as_ref()?["theme"].as_i64()?;
         // Imagen cuadrada con el anillo un poco arriba del centro (CSS: 268%, -46.58%).

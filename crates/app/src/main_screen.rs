@@ -345,6 +345,7 @@ impl MainScreen {
         let level = |a: &Account| a.level.unwrap_or(0);
         list.sort_by(|a, b| {
             b.is_favorite().cmp(&a.is_favorite()).then_with(|| match self.sort {
+                SortKey::Rank if crate::val::active() => crate::val::rank_score(b).cmp(&crate::val::rank_score(a)),
                 SortKey::Rank => best_rank(b).cmp(&best_rank(a)).then(level(b).cmp(&level(a))),
                 SortKey::Level => level(b).cmp(&level(a)),
                 SortKey::Name => riot_id_or_user(a).to_lowercase().cmp(&riot_id_or_user(b).to_lowercase()),

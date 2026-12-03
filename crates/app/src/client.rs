@@ -22,6 +22,8 @@ use sv_core::snapshot::Snapshot;
 
 const DETECT_EVERY: Duration = Duration::from_secs(30);
 const GAMEFLOW_EVERY: Duration = Duration::from_secs(5);
+/// En el modo Valorant, cada cuánto se lee la cuenta con sesión en el Riot Client.
+const VALORANT_EVERY: Duration = Duration::from_secs(60);
 const PLAYING: [&str; 2] = ["InProgress", "Reconnect"];
 
 impl MainScreen {
@@ -49,7 +51,20 @@ impl MainScreen {
                 }
             }
         });
-        self.client_tasks = vec![detect, gameflow];
+        let vault = self.vault.clone();
+        let valorant = cx.spawn_in(window, async move |_, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let alive = cx.update(|window, cx| {
+                if crate::val::active() && vault.read(cx).store.is_unlocked() {
+                    crate::val::read_current(vault.clone(), false, window, cx);
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+            cx.background_executor().timer(VALORANT_EVERY).await;
+        });
+        self.client_tasks = vec![detect, gameflow, valorant];
     }
 
     /// Lee la cuenta abierta en el cliente y, si está guardada, la actualiza. `manual` avisa también
