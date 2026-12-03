@@ -68,6 +68,8 @@ pub struct MainScreen {
     pub(crate) wheel: WheelState,
     /// El mouse está sobre el botón Jugar (se aclara y sube un poco).
     pub(crate) play_hover: bool,
+    /// Lista de juegos (al lado de Jugar) abierta.
+    pub(crate) game_menu: bool,
     /// Ancho útil del panel de detalle en el último dibujo.
     pub(crate) detail_w: f32,
     /// Ancho del panel de la rueda en el último dibujo.
@@ -210,6 +212,7 @@ impl MainScreen {
             chart_bounds: Rc::new(Cell::new(None)),
             wheel: WheelState::default(),
             play_hover: false,
+            game_menu: false,
             detail_w: 600.,
             side_w: 400.,
             bg: None,

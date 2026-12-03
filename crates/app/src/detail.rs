@@ -431,6 +431,7 @@ impl MainScreen {
         };
         let (top, bottom) = if hovered { (ui::lighten(top, 0.06), ui::lighten(bottom, 0.06)) } else { (top, bottom) };
         let label = if can_play { "JUGAR" } else { "INICIAR SESIÓN" };
+        let game = sv_core::switcher::Game::from_product(&self.vault.read(cx).store.config.play_game);
         let width = if can_play { 250. } else { 290. };
         div()
             .id("play")
@@ -478,13 +479,93 @@ impl MainScreen {
                     .gap(px(12.))
                     .when(can_play, |d| d.pl(px(30.)))
                     .when(!can_play, |d| d.child(Icon::empty().path(assets::icon("log-in")).size(px(20.)).text_color(text_color)))
-                    .child(div().text_size(px(21.)).font_weight(FontWeight::EXTRA_BOLD).text_color(text_color).child(spaced(label))),
+                    .child(
+                        v_flex()
+                            .items_center()
+                            .child(div().text_size(px(21.)).font_weight(FontWeight::EXTRA_BOLD).text_color(text_color).child(spaced(label)))
+                            .when(can_play, |d| {
+                                d.child(div().mt(px(-3.)).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(alpha(text_color, 0.75)).child(game.name().to_uppercase()))
+                            }),
+                    ),
             )
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.play_hover = *hovered;
                 cx.notify();
             }))
             .on_click(cx.listener(|this, _, window, cx| this.play_selected(window, cx)))
+    }
+
+    /// Cuadrado con una flecha al lado de Jugar: abre (a la derecha) la lista de juegos.
+    fn game_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let open = self.game_menu;
+        let (bg, fg) = if open { (alpha(p.gold, 0.45), p.gold_hi) } else { (alpha(p.gold, 0.22), p.gold_hi) };
+        div()
+            .id("game-menu")
+            .relative()
+            .w(px(58.))
+            .h(px(58.))
+            .flex_none()
+            .cursor_pointer()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, window, _| {
+                        if let Some(path) = skewed_path(b.origin, f32::from(b.size.width), f32::from(b.size.height), 9.) {
+                            window.paint_path(path, bg);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(if open { IconName::ChevronRight } else { IconName::ChevronDown }).size(px(20.)).text_color(fg)),
+            )
+            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Elegir juego").build(window, cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.game_menu = !this.game_menu;
+                cx.notify();
+            }))
+    }
+
+    /// Juegos que puede abrir Jugar, a la derecha del cuadrado de la flecha.
+    fn game_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use sv_core::switcher::Game;
+        let p = palette(cx);
+        let current = Game::from_product(&self.vault.read(cx).store.config.play_game);
+        h_flex().gap(px(8.)).children(Game::ALL.into_iter().map(|game| {
+            let on = game == current;
+            h_flex()
+                .id(SharedString::from(format!("game-{}", game.product())))
+                .h(px(42.))
+                .px(px(16.))
+                .gap(px(8.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(if on { alpha(p.gold, 0.7) } else { p.border_strong })
+                .bg(if on { alpha(p.gold, 0.16) } else { alpha(p.surface, 0.8) })
+                .cursor_pointer()
+                .hover(|s| s.border_color(alpha(p.gold, 0.5)))
+                .when(on, |d| d.child(Icon::new(IconName::Check).size(px(14.)).text_color(p.gold_hi)))
+                .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(if on { p.gold_hi } else { p.text }).child(game.short()))
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(game.name()).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.vault.update(cx, |v, cx| {
+                        v.store.config.play_game = game.product().to_string();
+                        let _ = v.store.save_config();
+                        cx.notify();
+                    });
+                    this.game_menu = false;
+                    cx.notify();
+                }))
+        }))
     }
 
     fn actions(&self, a: &Account, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -515,18 +596,23 @@ impl MainScreen {
             .pt(px(16.))
             .pb(px(24.))
             .child(self.play_button(can_play, cx))
-            .child(
-                subtle("edit", Icon::empty().path(assets::icon("pencil")), "Editar")
-                    .on_click(move |_, window, cx| crate::dialogs::open_account(vault_edit.clone(), Some(acc.clone()), window, cx)),
-            )
-            .child(
-                subtle("refresh", Icon::new(IconName::RefreshCw), "Actualizar")
-                    .when(!tight, |b| b.tooltip("Lee rangos, historial y maestrías desde el cliente de LoL (esta cuenta tiene que estar abierta ahí)"))
-                    .loading(self.detecting)
-                    .on_click(cx.listener(move |this, _, window, cx| this.detect(true, Some(acc_id.clone()), window, cx))),
-            )
-            .child(div().flex_1())
-            .when(!compact, |d| d.child(div().flex_shrink(1.).min_w_0().truncate().text_size(px(11.5)).text_color(p.muted).child(caption)))
+            .when(can_play, |d| d.child(self.game_button(cx)))
+            // Con la lista de juegos abierta, ocupa el lugar de Editar y Actualizar.
+            .when(self.game_menu && can_play, |d| d.child(self.game_list(cx)))
+            .when(!(self.game_menu && can_play), |d| {
+                d.child(
+                    subtle("edit", Icon::empty().path(assets::icon("pencil")), "Editar")
+                        .on_click(move |_, window, cx| crate::dialogs::open_account(vault_edit.clone(), Some(acc.clone()), window, cx)),
+                )
+                .child(
+                    subtle("refresh", Icon::new(IconName::RefreshCw), "Actualizar")
+                        .when(!tight, |b| b.tooltip("Lee rangos, historial y maestrías desde el cliente de LoL (esta cuenta tiene que estar abierta ahí)"))
+                        .loading(self.detecting)
+                        .on_click(cx.listener(move |this, _, window, cx| this.detect(true, Some(acc_id.clone()), window, cx))),
+                )
+                .child(div().flex_1())
+                .when(!compact, |d| d.child(div().flex_shrink(1.).min_w_0().truncate().text_size(px(11.5)).text_color(p.muted).child(caption)))
+            })
     }
 
     pub(crate) fn detail(&mut self, a: &Account, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {

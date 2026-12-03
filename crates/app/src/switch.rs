@@ -28,10 +28,10 @@ fn riot_id_or_user(a: &Account) -> String {
     }
 }
 
-/// Deja que el Riot Client termine de abrir el LoL (puede tardar: espera a que haya sesión).
-fn ensure_league_in_background() {
-    std::thread::spawn(|| {
-        switcher::ensure_league_starts(LEAGUE_START_TIMEOUT);
+/// Deja que el Riot Client termine de abrir el juego (puede tardar: espera a que haya sesión).
+fn ensure_game_in_background(game: switcher::Game) {
+    std::thread::spawn(move || {
+        switcher::ensure_game_starts(game, LEAGUE_START_TIMEOUT);
     });
 }
 
@@ -84,6 +84,7 @@ impl MainScreen {
         cx.notify();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Step>();
         let (user, pass) = (acc.username.clone(), acc.password.clone());
+        let game = switcher::Game::from_product(&self.vault.read(cx).store.config.play_game);
         let work = cx.background_spawn(async move {
             switcher::check_not_busy()?;
             switcher::close_riot()?;
@@ -93,15 +94,15 @@ impl MainScreen {
             match auto_login(&user, &pass, &on_step) {
                 Ok(_) => {
                     // Ya con sesión en el servicio del cliente: se abre el LoL como el botón "Jugar".
-                    switcher::launch_league()?;
-                    ensure_league_in_background();
+                    switcher::launch_game(game)?;
+                    ensure_game_in_background(game);
                     Ok(Ok(()))
                 }
                 Err(e) => {
                     // La inyección no pudo: login normal, para escribirlo o pegarlo a mano.
                     switcher::sign_out();
-                    let _ = switcher::launch_league();
-                    ensure_league_in_background();
+                    let _ = switcher::launch_game(game);
+                    ensure_game_in_background(game);
                     Ok(Err(e))
                 }
             }
@@ -150,12 +151,13 @@ impl MainScreen {
     pub(crate) fn switch_to(&mut self, acc: Account, window: &mut Window, cx: &mut Context<Self>) {
         self.switching = true;
         cx.notify();
+        let game = switcher::Game::from_product(&self.vault.read(cx).store.config.play_game);
         let work = cx.background_spawn(async move {
             switcher::check_not_busy()?;
             switcher::close_riot()?;
             switcher::sign_out();
-            switcher::launch_league()?;
-            ensure_league_in_background();
+            switcher::launch_game(game)?;
+            ensure_game_in_background(game);
             Ok::<_, String>(())
         });
         cx.spawn_in(window, async move |this, cx| {

@@ -131,9 +131,67 @@ pub fn spawn_detached(exe: &std::path::Path, args: &[&str]) -> Result<(), String
     cmd.spawn().map(|_| ()).map_err(|e| format!("No pude abrir el Riot Client: {e}"))
 }
 
+/// Juegos que se pueden abrir con Jugar. Los identificadores de producto son los del Riot Client
+/// (carpetas de C:\ProgramData\Riot Games\Metadata: league_of_legends.live, teamfighttactics.live,
+/// valorant.live) y los procesos, los ejecutables de cada instalación.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Game {
+    League,
+    Tft,
+    Valorant,
+}
+
+impl Game {
+    pub const ALL: [Game; 3] = [Game::League, Game::Tft, Game::Valorant];
+
+    /// Identificador del producto en el Riot Client (también es lo que se guarda en config.json).
+    pub fn product(self) -> &'static str {
+        match self {
+            Game::League => "league_of_legends",
+            Game::Tft => "teamfighttactics",
+            Game::Valorant => "valorant",
+        }
+    }
+
+    pub fn from_product(id: &str) -> Game {
+        Game::ALL.into_iter().find(|g| g.product() == id).unwrap_or(Game::League)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Game::League => "League of Legends",
+            Game::Tft => "Teamfight Tactics",
+            Game::Valorant => "VALORANT",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            Game::League => "LoL",
+            Game::Tft => "TFT",
+            Game::Valorant => "VALORANT",
+        }
+    }
+
+    /// Procesos (en minúsculas) que indican que el juego ya abrió.
+    fn processes(self) -> &'static [&'static str] {
+        match self {
+            Game::League => &["leagueclient.exe", "leagueclientux.exe"],
+            Game::Tft => &["tftclient.exe"],
+            Game::Valorant => &["valorant.exe", "valorant-win64-shipping.exe"],
+        }
+    }
+}
+
 pub fn launch_league() -> Result<(), String> {
+    launch_game(Game::League)
+}
+
+/// Pide al Riot Client que abra el juego (si todavía no hay sesión, lo ignora: ver `ensure_game_starts`).
+pub fn launch_game(game: Game) -> Result<(), String> {
     let exe = riot_client_path().ok_or("No encontré el Riot Client instalado")?;
-    spawn_detached(&exe, &["--launch-product=league_of_legends", "--launch-patchline=live"])
+    let product = format!("--launch-product={}", game.product());
+    spawn_detached(&exe, &[product.as_str(), "--launch-patchline=live"])
 }
 
 /// Puerto y token de la API local del Riot Client (lockfile: nombre:pid:puerto:token:protocolo).
@@ -151,12 +209,17 @@ static LAUNCH_RUN: AtomicU64 = AtomicU64::new(0);
 /// se espera a que haya sesión y se le pide el LoL por su API local, como el botón "Jugar". Sin
 /// sesión guardada sigue esperando a que inicies sesión a mano (hasta `timeout`).
 pub fn ensure_league_starts(timeout: Duration) -> bool {
+    ensure_game_starts(Game::League, timeout)
+}
+
+/// Como `ensure_league_starts`, para cualquiera de los juegos.
+pub fn ensure_game_starts(game: Game, timeout: Duration) -> bool {
     let run = LAUNCH_RUN.fetch_add(1, Ordering::SeqCst) + 1;
     let until = Instant::now() + timeout;
     while Instant::now() < until && LAUNCH_RUN.load(Ordering::SeqCst) == run {
         std::thread::sleep(Duration::from_secs(2));
         let running = running_processes();
-        if running.contains("leagueclient.exe") || running.contains("leagueclientux.exe") {
+        if game.processes().iter().any(|p| running.contains(*p)) {
             minimize_riot_client();
             return true;
         }
@@ -165,7 +228,8 @@ pub fn ensure_league_starts(timeout: Duration) -> bool {
         if status != 200 {
             continue; // todavía en el login
         }
-        let _ = lcu().raw_request(&conn, "POST", "/product-launcher/v1/products/league_of_legends/patchlines/live", None);
+        let path = format!("/product-launcher/v1/products/{}/patchlines/live", game.product());
+        let _ = lcu().raw_request(&conn, "POST", &path, None);
         std::thread::sleep(Duration::from_secs(4)); // tiempo para que aparezca el proceso
     }
     false

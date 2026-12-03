@@ -28,6 +28,8 @@ pub struct Config {
     pub translucency: u32,
     /// La transparencia solo en las barras (arriba y lateral); el contenido queda opaco.
     pub translucent_bars_only: bool,
+    /// Juego que abre Jugar (identificador del Riot Client: league_of_legends, teamfighttactics, valorant).
+    pub play_game: String,
     /// Campos que esta versión no conoce: se conservan tal cual al guardar.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -48,6 +50,7 @@ impl Default for Config {
             lock_skins: Vec::new(),
             translucency: 60,
             translucent_bars_only: false,
+            play_game: "league_of_legends".into(),
             extra: Map::new(),
         }
     }
