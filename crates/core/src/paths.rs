@@ -49,6 +49,11 @@ impl Paths {
     pub fn credentials(&self) -> PathBuf {
         self.dir.join("credentials.json")
     }
+    /// Clave de la bóveda protegida con DPAPI (solo tu usuario de Windows la lee), para abrir sin
+    /// contraseña en este PC. Existe solo si esa opción está activada.
+    pub fn auto_unlock(&self) -> PathBuf {
+        self.dir.join("auto-unlock.bin")
+    }
     pub fn google_token(&self) -> PathBuf {
         self.dir.join("google-token.bin")
     }

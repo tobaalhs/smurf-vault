@@ -392,6 +392,39 @@ impl SettingsPanel {
             )
     }
 
+    /// Abrir sin contraseña: la clave queda guardada en este PC (protegida por Windows) y no hay
+    /// bloqueo.
+    fn no_lock_block(&self, cx: &mut Context<Self>) -> Div {
+        let p = palette(cx);
+        let on = self.vault.read(cx).store.has_auto_unlock();
+        let vault = self.vault.clone();
+        block(&p).child(
+            h_flex()
+                .gap(px(12.))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child("Abrir sin contraseña"))
+                        .child(div().text_size(px(12.)).text_color(p.muted).child(
+                            "La bóveda se abre sola en este PC y no se bloquea. La clave queda guardada protegida por Windows: la puede usar cualquiera que entre con tu usuario de Windows. Tu copia de Drive sigue pidiendo la contraseña en otros PCs.",
+                        )),
+                )
+                .child(gpui_kit::component::switch::Switch::new("set-no-lock").checked(on).color(p.cyan).on_click(move |v: &bool, window, cx| {
+                    let enable = *v;
+                    let res = vault.update(cx, |vault, cx| {
+                        let res = if enable { vault.store.enable_auto_unlock() } else { Ok(vault.store.disable_auto_unlock()) };
+                        cx.notify();
+                        res
+                    });
+                    if let Err(e) = res {
+                        window.push_notification(Notification::error(e), cx);
+                    }
+                })),
+        )
+    }
+
     /// Ventana: seguir en la bandeja al cerrar y abrir al iniciar Windows.
     fn window_block(&self, cx: &mut Context<Self>) -> Div {
         let p = palette(cx);
@@ -529,6 +562,7 @@ impl Render for SettingsPanel {
                     .child(self.riot_key_block(cx))
                     .child(group("CUENTA"))
                     .child(password)
+                    .child(self.no_lock_block(cx))
                     .child(group("PERSONALIZACIÓN"))
                     .child(self.window_block(cx))
                     .child(self.appearance_block(cx))

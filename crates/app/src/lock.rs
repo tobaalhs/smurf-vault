@@ -32,6 +32,8 @@ pub struct LockScreen {
     /// Bóveda encontrada en Google Drive cuando no hay una en este PC.
     from_drive: bool,
     searching_drive: bool,
+    /// Clave guardada para abrir sin contraseña (se usa una vez, al abrir).
+    auto_key: Option<(sv_core::vault::Key, Vec<u8>)>,
     _subs: Vec<Subscription>,
 }
 
@@ -45,6 +47,7 @@ impl LockScreen {
         let splash = store.config.lock_skins.choose(&mut rand::thread_rng()).map(|id| crate::http::blurred(&splash_url(*id), 3).into());
         // Los demás fondos posibles quedan en el disco para la próxima vez.
         crate::http::prefetch(store.config.lock_skins.iter().map(|id| crate::http::blurred(&splash_url(*id), 3)));
+        let auto_key = if mode == Mode::Unlock { store.auto_unlock_key() } else { None };
         let pw1 = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Contraseña maestra"));
         let pw2 = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Repite la contraseña"));
         let on_enter = |this: &mut Self, _: &Entity<InputState>, ev: &InputEvent, window: &mut Window, cx: &mut Context<Self>| {
@@ -66,8 +69,14 @@ impl LockScreen {
             })
             .detach();
         }
-        let mut this = Self { vault, pw1, pw2, mode, error: None, busy: false, splash, from_drive: false, searching_drive: false, _subs: subs };
+        let has_key = auto_key.is_some();
+        let mut this =
+            Self { vault, pw1, pw2, mode, error: None, busy: false, splash, from_drive: false, searching_drive: false, auto_key, _subs: subs };
         this.look_in_drive(window, cx);
+        // Abrir sin contraseña: se desbloquea sola, sin esperar a que escribas.
+        if has_key {
+            cx.defer_in(window, |this, window, cx| this.submit(window, cx));
+        }
         this
     }
 
@@ -124,6 +133,8 @@ impl LockScreen {
         // scrypt tarda y Drive es red: todo fuera del hilo de la interfaz. Al desbloquear se usa la
         // versión más nueva entre la de este PC y la de Drive.
         let create = self.mode == Mode::Create;
+        let key = self.auto_key.take();
+        let by_key = key.is_some();
         let work = cx.background_spawn(async move {
             let (remote, remote_error) = if linked {
                 match drive.download() {
@@ -142,7 +153,10 @@ impl LockScreen {
             let (env, from_remote) = sv_core::drive::newest(local.clone(), remote.clone()).ok_or_else(|| {
                 remote_error.clone().unwrap_or_else(|| "No hay bóveda para desbloquear".to_string())
             })?;
-            let opened = Opened::from_envelope(&env, &pw)?;
+            let opened = match key {
+                Some((key, salt)) => Opened::from_key(&env, key, salt)?,
+                None => Opened::from_envelope(&env, &pw)?,
+            };
             Ok((opened, Some((env, from_remote, remote)), local, remote_error))
         });
         let mode = self.mode;
@@ -175,6 +189,13 @@ impl LockScreen {
                 });
                 match result {
                     Ok(()) => cx.emit(LockEvent::Unlocked),
+                    Err(e) if by_key => {
+                        // La clave guardada ya no sirve (la contraseña cambió en otro PC): se borra
+                        // y se pide la contraseña.
+                        this.vault.read(cx).store.disable_auto_unlock();
+                        this.error = Some(e.into());
+                        this.pw1.update(cx, |s, cx| s.focus(window, cx));
+                    }
                     Err(e) => {
                         this.error = Some(e.into());
                         this.pw1.update(cx, |s, cx| {
@@ -195,7 +216,9 @@ impl Render for LockScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let create = self.mode == Mode::Create;
-        let hint = if self.searching_drive {
+        let hint = if self.busy && !create && self.pw1.read(cx).value().is_empty() {
+            "Abriendo tu bóveda…"
+        } else if self.searching_drive {
             "Buscando tu bóveda en Google Drive…"
         } else if create {
             "Crea tu contraseña maestra. No se puede recuperar: si la olvidas, pierdes la bóveda."

@@ -35,6 +35,18 @@ impl Opened {
         Ok(Self { key, salt, data })
     }
 
+    /// Descifra un sobre con una clave ya derivada (rápido, sin scrypt): la de "abrir sin
+    /// contraseña". Falla si el sobre es de otra clave (la contraseña cambió en otro PC).
+    pub fn from_key(env: &Envelope, key: Key, salt: Vec<u8>) -> Result<Self, String> {
+        use base64::Engine;
+        if base64::engine::general_purpose::STANDARD.encode(&salt) != env.kdf.salt {
+            return Err("La contraseña maestra cambió: ingrésala de nuevo".into());
+        }
+        let raw = vault::decrypt_with_key(&key, env).map_err(|_| "La contraseña maestra cambió: ingrésala de nuevo".to_string())?;
+        let data = serde_json::from_value(raw).map_err(|e| format!("La bóveda está dañada: {e}"))?;
+        Ok(Self { key, salt, data })
+    }
+
     /// Bóveda nueva y vacía para esa contraseña (lento: scrypt).
     pub fn new_vault(password: &str) -> Result<Self, String> {
         if password.chars().count() < 8 {
@@ -262,7 +274,44 @@ impl Store {
         std::fs::copy(self.paths.vault(), self.paths.vault_backup()).map_err(|e| e.to_string())?;
         self.save_history()?;
         self.save_lp()?;
+        // Con "abrir sin contraseña" activado, la clave guardada pasa a ser la nueva.
+        if self.has_auto_unlock() {
+            self.enable_auto_unlock()?;
+        }
         Ok(env)
+    }
+
+    // ---------- abrir sin contraseña ----------
+
+    /// ¿Está activado abrir la bóveda sin contraseña en este PC?
+    pub fn has_auto_unlock(&self) -> bool {
+        self.paths.auto_unlock().exists()
+    }
+
+    /// Guarda la clave de la bóveda abierta protegida con DPAPI (solo tu usuario de Windows la lee).
+    pub fn enable_auto_unlock(&self) -> Result<(), String> {
+        use base64::Engine;
+        let s = self.session.as_ref().ok_or("La bóveda está bloqueada")?;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let plain = serde_json::json!({ "key": b64.encode(s.key), "salt": b64.encode(&s.salt) }).to_string();
+        let protected = crate::safestore::protect_for_user(plain.as_bytes()).ok_or("Windows no pudo proteger la clave")?;
+        write_atomic(&self.paths.auto_unlock(), &protected).map_err(|e| e.to_string())
+    }
+
+    pub fn disable_auto_unlock(&self) {
+        let _ = std::fs::remove_file(self.paths.auto_unlock());
+    }
+
+    /// La clave guardada para abrir sin contraseña, si la hay y Windows la puede leer.
+    pub fn auto_unlock_key(&self) -> Option<(Key, Vec<u8>)> {
+        use base64::Engine;
+        let protected = std::fs::read(self.paths.auto_unlock()).ok()?;
+        let plain = crate::safestore::unprotect_for_user(&protected)?;
+        let v: Value = serde_json::from_slice(&plain).ok()?;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let key: Key = b64.decode(v["key"].as_str()?).ok()?.try_into().ok()?;
+        let salt = b64.decode(v["salt"].as_str()?).ok()?;
+        Some((key, salt))
     }
 
     // ---------- cuentas ----------
@@ -596,6 +645,32 @@ mod tests {
         let partial = Snapshot { ranks: RankUpdates::default(), ..snap };
         store.link_snapshot(&b, &partial).unwrap();
         assert_eq!(store.data().unwrap().account(&b).unwrap().ranks.solo.as_ref().unwrap().tier, "GOLD");
+        let _ = std::fs::remove_dir_all(&store.paths.dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn auto_unlock_opens_without_password_and_follows_rekey() {
+        let mut store = temp_store("auto-unlock");
+        store.finish_create(Opened::new_vault("clave-segura").unwrap()).unwrap();
+        store.save_account(AccountInput { username: Some("u".into()), ..Default::default() }).unwrap();
+        store.persist().unwrap();
+        assert!(!store.has_auto_unlock());
+        store.enable_auto_unlock().unwrap();
+        assert!(store.has_auto_unlock());
+        let (old_key, old_salt) = store.auto_unlock_key().unwrap();
+        let env = store.read_local().unwrap();
+        let opened = Opened::from_key(&env, old_key, old_salt.clone()).unwrap();
+        assert_eq!(opened.data.accounts.len(), 1);
+        // Al cambiar la contraseña, la clave guardada se actualiza y la vieja ya no abre.
+        let (key, salt) = vault::create_key("otra-clave-segura").unwrap();
+        store.rekey(key, salt).unwrap();
+        let env = store.read_local().unwrap();
+        assert!(Opened::from_key(&env, old_key, old_salt).is_err());
+        let (k, sl) = store.auto_unlock_key().unwrap();
+        assert!(Opened::from_key(&env, k, sl).is_ok());
+        store.disable_auto_unlock();
+        assert!(!store.has_auto_unlock());
         let _ = std::fs::remove_dir_all(&store.paths.dir);
     }
 }

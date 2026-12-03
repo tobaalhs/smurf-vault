@@ -48,6 +48,16 @@ mod dpapi {
     }
 }
 
+/// Cifra con DPAPI: solo tu usuario de Windows, en este PC, lo puede descifrar.
+pub fn protect_for_user(data: &[u8]) -> Option<Vec<u8>> {
+    dpapi::protect(data)
+}
+
+/// Descifra algo cifrado con `protect_for_user`.
+pub fn unprotect_for_user(data: &[u8]) -> Option<Vec<u8>> {
+    dpapi::unprotect(data)
+}
+
 #[cfg(not(windows))]
 mod dpapi {
     pub fn protect(_: &[u8]) -> Option<Vec<u8>> {

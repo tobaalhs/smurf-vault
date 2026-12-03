@@ -279,6 +279,10 @@ impl AppView {
     }
 
     pub fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Con "abrir sin contraseña" no hay bloqueo.
+        if self.vault.read(cx).store.has_auto_unlock() {
+            return;
+        }
         self.vault.update(cx, |v, cx| v.change(cx, |s| s.lock()));
         self.show_lock(window, cx);
     }
@@ -465,10 +469,12 @@ impl AppView {
                 .tooltip(move |window, cx| Tooltip::new(format!("{drive_label} · {drive_tip}")).build(window, cx))
                 .on_click(nav(Page::Settings)),
             )
-            .child(
-                item("nav-lock", Icon::empty().path(assets::icon("lock-keyhole")), "Bloquear la bóveda (Ctrl L)", false, None)
-                    .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))),
-            )
+            .when(!self.vault.read(cx).store.has_auto_unlock(), |d| {
+                d.child(
+                    item("nav-lock", Icon::empty().path(assets::icon("lock-keyhole")), "Bloquear la bóveda (Ctrl L)", false, None)
+                        .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))),
+                )
+            })
     }
 
     /// Atajos de la pantalla principal: Ctrl+L bloquea y Ctrl+N agrega una cuenta.
