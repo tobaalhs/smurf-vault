@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::cell::Cell;
 use std::rc::Rc;
 use sv_core::model::Account;
-use sv_core::ranks::{best_rank, can_duo, tier_es, DUO_TIERS};
+use sv_core::ranks::{can_duo, tier_es, DUO_TIERS};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum SortKey {
@@ -346,7 +346,7 @@ impl MainScreen {
         list.sort_by(|a, b| {
             b.is_favorite().cmp(&a.is_favorite()).then_with(|| match self.sort {
                 SortKey::Rank if crate::val::active() => crate::val::rank_score(b).cmp(&crate::val::rank_score(a)),
-                SortKey::Rank => best_rank(b).cmp(&best_rank(a)).then(level(b).cmp(&level(a))),
+                SortKey::Rank => ui::mode_rank_score(b).cmp(&ui::mode_rank_score(a)).then(level(b).cmp(&level(a))),
                 SortKey::Level => level(b).cmp(&level(a)),
                 SortKey::Name => riot_id_or_user(a).to_lowercase().cmp(&riot_id_or_user(b).to_lowercase()),
                 // Las cuentas sin partidas registradas quedan al final.

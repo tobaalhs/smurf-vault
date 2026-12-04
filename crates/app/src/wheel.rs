@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use sv_core::model::Account;
-use sv_core::ranks::{rank_label, top_rank};
+use sv_core::ranks::rank_label;
 
 /// Alto de cada cuenta + separación, y alto de la placa.
 const STEP: f32 = 84.;
@@ -211,7 +211,7 @@ fn item_content(a: &Account, s: f32, saved: bool, p: &Palette, cx: &App) -> Div 
             Some(_) => div().text_size(px(13. * s)).font_weight(FontWeight::BOLD).text_color(p.muted).child("Sin rango").into_any_element(),
             None => div().text_size(px(12. * s)).text_color(p.muted).child("Sin datos de VALORANT").into_any_element(),
         }
-    } else if let Some(r) = top_rank(a) {
+    } else if let Some(r) = ui::mode_rank(a) {
         h_flex()
             .gap(px(6. * s))
             .child(
@@ -223,7 +223,8 @@ fn item_content(a: &Account, s: f32, saved: bool, p: &Palette, cx: &App) -> Div 
             .child(img(ui::rank_emblem(r)).size(px(40. * s)).mx(px(-4. * s)).my(px(-6. * s)).object_fit(ObjectFit::Contain))
             .into_any_element()
     } else {
-        div().text_size(px(13. * s)).font_weight(FontWeight::BOLD).text_color(p.muted).child("Sin rango").into_any_element()
+        let text = if crate::val::tft() { "Sin rango de TFT" } else { "Sin rango" };
+        div().text_size(px(13. * s)).font_weight(FontWeight::BOLD).text_color(p.muted).child(text).into_any_element()
     };
     h_flex()
         .absolute()

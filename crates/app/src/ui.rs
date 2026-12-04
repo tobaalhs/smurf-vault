@@ -6,7 +6,6 @@ use gpui_kit::*;
 use std::time::Duration;
 use sv_core::local::History;
 use sv_core::model::{Account, Rank};
-use sv_core::ranks::top_rank;
 
 pub const CDRAGON: &str = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1";
 
@@ -36,7 +35,7 @@ pub fn account_tier_color(a: &Account) -> Hsla {
     if crate::val::active() {
         return crate::val::tier_color(a.valorant.as_ref().map(|v| v.tier).unwrap_or(0));
     }
-    tier_color(top_rank(a).map(|r| r.tier.as_str()))
+    tier_color(mode_rank(a).map(|r| r.tier.as_str()))
 }
 
 pub fn rank_emblem(r: &Rank) -> SharedString {
@@ -180,6 +179,27 @@ pub fn avatar_circle(a: &Account, size: f32, framed: bool, cx: &App) -> Div {
     }
 }
 
+/// Rango que representa a la cuenta en el modo actual: el mejor entre Solo/Dúo y Flex en el LoL,
+/// y entre TFT y Double Up en el TFT.
+pub fn mode_rank(a: &Account) -> Option<&sv_core::model::Rank> {
+    let queues = if crate::val::tft() { [a.ranks.tft.as_ref(), a.ranks.double_up.as_ref()] } else { [a.ranks.solo.as_ref(), a.ranks.flex.as_ref()] };
+    queues
+        .into_iter()
+        .flatten()
+        .filter(|r| sv_core::ranks::tier_index(&r.tier).is_some())
+        .max_by_key(|r| sv_core::ranks::rank_score(Some(r)))
+}
+
+/// Para ordenar por rango en el modo LoL (Solo/Dúo y después Flex) o TFT (TFT y después Double Up).
+pub fn mode_rank_score(a: &Account) -> (i64, i64) {
+    use sv_core::ranks::rank_score;
+    if crate::val::tft() {
+        (rank_score(a.ranks.tft.as_ref()), rank_score(a.ranks.double_up.as_ref()))
+    } else {
+        (rank_score(a.ranks.solo.as_ref()), rank_score(a.ranks.flex.as_ref()))
+    }
+}
+
 /// Nivel a mostrar: el de Valorant en el modo Valorant, si no el del LoL.
 pub fn shown_level(a: &Account) -> Option<i64> {
     if crate::val::active() {
@@ -225,7 +245,7 @@ pub fn crest_frame(a: &Account) -> Option<(SharedString, Bounds<Pixels>, f32)> {
         let space = if theme >= 13 { 44. } else { 16. };
         return Some((format!("images/crests/level-{theme}.webp").into(), bounds, space));
     }
-    let r = top_rank(a)?;
+    let r = mode_rank(a)?;
     let tier = r.tier.to_lowercase();
     // Alas de 520x640 (CSS: 285.2% de ancho, subidas un 66.6% de su alto).
     let w = AV * 2.852;

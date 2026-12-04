@@ -59,6 +59,9 @@ fn main() {
             // Sin límite de cuadros sin foco: el fondo sigue al mouse aunque la ventana no tenga el
             // foco (como en Electron). Sin nada animándose no se dibuja nada igual.
             inactive_frame_interval: None,
+            // La ventana nace con el vidrio de Windows si hay transparencia: si se activa después,
+            // al abrir se ve opaca un instante.
+            window_background: if config.translucency > 0 { WindowBackgroundAppearance::Blurred } else { WindowBackgroundAppearance::Opaque },
             show: !start_hidden,
             focus: !start_hidden,
             ..TitleBar::window_options()

@@ -25,7 +25,7 @@ pub fn tier_es(tier: &str) -> &'static str {
     }
 }
 
-fn tier_index(tier: &str) -> Option<usize> {
+pub fn tier_index(tier: &str) -> Option<usize> {
     TIERS.iter().position(|t| *t == tier)
 }
 

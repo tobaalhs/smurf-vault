@@ -296,7 +296,7 @@ impl MainScreen {
             .child(tab(Tab::Summary, "Resumen", None, cx))
             .child(tab(Tab::History, "Historial", Some(count), cx))
             .child(tab(Tab::Progress, "Progreso", None, cx))
-            .child(tab(Tab::Champions, "Campeones", None, cx))
+            .when(!crate::val::tft(), |d| d.child(tab(Tab::Champions, "Campeones", None, cx)))
     }
 
     fn summary(&self, a: &Account, cx: &mut Context<Self>) -> impl IntoElement {
@@ -306,6 +306,7 @@ impl MainScreen {
         let matches: Vec<Match> = session.and_then(|s| s.history.get(&a.id)).cloned().unwrap_or_default();
         let lp = session.and_then(|s| s.lp.get(&a.id)).cloned().unwrap_or_default();
         let game = vault.game.clone();
+        let tft = crate::val::tft();
         // Grilla de columnas iguales (CSS: repeat(auto-fill, minmax(230px, 1fr)), máx. 780 px).
         let avail = self.detail_w.min(780.);
         let cols = ((avail + 10.) / 240.).floor().max(1.);
@@ -386,13 +387,17 @@ impl MainScreen {
                     .grid_cols(cols as u16)
                     .max_w(px(780.))
                     .gap(px(10.))
-                    .child(rank_card("Solo/Dúo", a.ranks.solo.as_ref(), lp.get("solo"), &p))
-                    .child(rank_card("Flex", a.ranks.flex.as_ref(), lp.get("flex"), &p))
-                    .when_some(a.ranks.tft.as_ref(), |d, r| d.child(rank_card("TFT", Some(r), lp.get("tft"), &p)))
-                    .when_some(a.ranks.double_up.as_ref(), |d, r| d.child(rank_card("Double Up", Some(r), None, &p))),
+                    // LoL: Solo/Dúo y Flex. TFT: TFT y Double Up.
+                    .when(!tft, |d| {
+                        d.child(rank_card("Solo/Dúo", a.ranks.solo.as_ref(), lp.get("solo"), &p))
+                            .child(rank_card("Flex", a.ranks.flex.as_ref(), lp.get("flex"), &p))
+                    })
+                    .when(tft, |d| {
+                        d.child(rank_card("TFT", a.ranks.tft.as_ref(), lp.get("tft"), &p))
+                            .child(rank_card("Double Up", a.ranks.double_up.as_ref(), None, &p))
+                    }),
             )
-            .children(strip("lol", "Últimas de LoL", cx))
-            .children(strip("tft", "Últimas de TFT", cx))
+            .children(if tft { strip("tft", "Últimas de TFT", cx) } else { strip("lol", "Últimas de LoL", cx) })
             .child(
                 h_flex()
                     .gap(px(18.))
@@ -726,10 +731,14 @@ impl MainScreen {
     }
 
     pub(crate) fn detail(&mut self, a: &Account, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.vault.read(cx).store.session().and_then(|s| s.history.get(&a.id)).map(|m| m.len()).unwrap_or(0);
+        // Partidas del juego elegido (LoL o TFT).
+        let mode = if crate::val::tft() { "tft" } else { "lol" };
+        let count = self.vault.read(cx).store.session().and_then(|s| s.history.get(&a.id)).map(|m| m.iter().filter(|x| (x.mode == "tft") == (mode == "tft")).count()).unwrap_or(0);
         let val = crate::val::active();
         let body = match self.tab {
             _ if val => self.valorant_summary(a, cx).into_any_element(),
+            // Campeones es del LoL: en el TFT se muestra el resumen.
+            Tab::Champions if crate::val::tft() => self.summary(a, cx).into_any_element(),
             Tab::Summary => self.summary(a, cx).into_any_element(),
             Tab::History => self.history_tab(a, cx),
             Tab::Progress => self.progress_tab(a, cx),

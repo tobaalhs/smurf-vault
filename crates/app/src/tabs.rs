@@ -470,18 +470,16 @@ impl MainScreen {
             )
             .into_any_element();
         }
-        // Si la cuenta no tiene partidas del modo elegido, se muestra el que sí tenga.
-        let mode = if modes.contains(&self.history_mode) { self.history_mode } else { modes[0] };
+        // El juego elegido junto a Jugar decide si es el historial de LoL o el de TFT.
+        let mode = if crate::val::tft() { "tft" } else { "lol" };
+        if !modes.contains(&mode) {
+            let text = if mode == "tft" { "Todavía no hay partidas de TFT guardadas de esta cuenta." } else { "Todavía no hay partidas de LoL guardadas de esta cuenta." };
+            return empty_tab(Icon::empty().path(crate::assets::icon("clock")), [text, "Se cargan al detectarla en el cliente y se actualizan solas al terminar cada partida."], &p).into_any_element();
+        }
         let list: Vec<&Match> = matches.iter().filter(|m| m.mode == mode).collect();
         let count = |m: &str| matches.iter().filter(|x| x.mode == m).count();
-        let switcher = (modes.len() > 1).then(|| {
-            h_flex().child(segmented(&p).children([("lol", "League of Legends"), ("tft", "TFT")].map(|(key, label)| {
-                segment(format!("mode-{key}").into(), label, Some(count(key)), key == mode, &p).on_click(cx.listener(move |this, _, _, cx| {
-                    this.history_mode = key;
-                    cx.notify();
-                }))
-            })))
-        });
+        let _ = count;
+        let switcher: Option<Div> = None;
         let summary = if mode == "tft" { tft_summary(&list, &p) } else { lol_summary(&list, &p) };
         v_flex()
             .pt(px(16.))
@@ -497,7 +495,11 @@ impl MainScreen {
         let p = palette(cx);
         let lp = self.vault.read(cx).store.session().and_then(|s| s.lp.get(&a.id)).cloned().unwrap_or_default();
         let queues: Vec<(&'static str, &'static str)> =
-            [("solo", "Solo/Dúo"), ("flex", "Flex"), ("tft", "TFT")].into_iter().filter(|(q, _)| lp.get(*q).is_some_and(|l| !l.is_empty())).collect();
+            // LoL: Solo/Dúo y Flex. TFT: TFT.
+            if crate::val::tft() { vec![("tft", "TFT")] } else { vec![("solo", "Solo/Dúo"), ("flex", "Flex")] }
+                .into_iter()
+                .filter(|(q, _)| lp.get(*q).is_some_and(|l| !l.is_empty()))
+                .collect();
         if queues.is_empty() {
             return empty_tab(
                 Icon::empty().path(crate::assets::icon("chart-line")),

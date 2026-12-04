@@ -6,13 +6,14 @@ use crate::state::{RiotProgress, Vault};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::RwLock;
 use std::time::Duration;
 use sv_core::model::{Account, ValorantInfo};
 use sv_core::valorant::{self, Tier};
 
-static MODE: AtomicBool = AtomicBool::new(false);
+/// Juego elegido junto a Jugar: 0 LoL, 1 TFT, 2 VALORANT. Define qué rangos se muestran.
+static MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static TIERS: RwLock<Vec<Tier>> = RwLock::new(Vec::new());
 /// Resultado de la última lectura automática (para mostrarlo en el detalle si algo falla).
 static LAST_STATUS: RwLock<Option<String>> = RwLock::new(None);
@@ -28,13 +29,23 @@ fn set_status(text: Option<String>) {
 
 /// ¿Está el modo Valorant (VALORANT elegido junto a Jugar)?
 pub fn active() -> bool {
-    MODE.load(Ordering::SeqCst)
+    MODE.load(Ordering::SeqCst) == 2
+}
+
+/// ¿Está el modo TFT (Teamfight Tactics elegido junto a Jugar)?
+pub fn tft() -> bool {
+    MODE.load(Ordering::SeqCst) == 1
 }
 
 /// Pone el modo según el juego elegido. Devuelve true si cambió.
 pub fn sync_mode(play_game: &str) -> bool {
-    let on = play_game == sv_core::switcher::Game::Valorant.product();
-    MODE.swap(on, Ordering::SeqCst) != on
+    use sv_core::switcher::Game;
+    let m = match Game::from_product(play_game) {
+        Game::League => 0,
+        Game::Tft => 1,
+        Game::Valorant => 2,
+    };
+    MODE.swap(m, Ordering::SeqCst) != m
 }
 
 /// Baja (o lee de la caché) los nombres e íconos de los rangos, en segundo plano.
