@@ -202,6 +202,34 @@ pub fn riot_client_lockfile() -> Option<(String, Conn)> {
     (!port.is_empty() && !password.is_empty()).then(|| (pid.to_string(), Conn { port: port.to_string(), password: password.to_string() }))
 }
 
+/// La cuenta con sesión en el Riot Client: PUUID, usuario de login y Riot ID.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RiotIdentity {
+    pub puuid: String,
+    pub username: String,
+    pub game_name: String,
+    pub tag_line: String,
+}
+
+/// Lee la cuenta con sesión en el Riot Client (/rso-auth/v1/authorization/userinfo: `sub`,
+/// `username` y `acct.game_name`/`acct.tag_line`). None si no hay cliente o sesión.
+pub fn riot_client_identity() -> Option<RiotIdentity> {
+    let (_, conn) = riot_client_lockfile()?;
+    let (status, v) = lcu().raw_request(&conn, "GET", "/rso-auth/v1/authorization/userinfo", None).ok()?;
+    if status != 200 {
+        return None;
+    }
+    let info: serde_json::Value = serde_json::from_str(v["userInfo"].as_str()?).ok()?;
+    let s = |x: &serde_json::Value| x.as_str().unwrap_or("").to_string();
+    let ident = RiotIdentity {
+        puuid: s(&info["sub"]),
+        username: s(&info["username"]),
+        game_name: s(&info["acct"]["game_name"]),
+        tag_line: s(&info["acct"]["tag_line"]),
+    };
+    (!ident.puuid.is_empty()).then_some(ident)
+}
+
 /// Cada cambio de cuenta nuevo cancela la espera del anterior.
 static LAUNCH_RUN: AtomicU64 = AtomicU64::new(0);
 

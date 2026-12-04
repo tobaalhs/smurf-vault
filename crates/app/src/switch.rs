@@ -128,7 +128,11 @@ impl MainScreen {
                 this.switching = false;
                 this.guide = None;
                 match result {
-                    Ok(Ok(())) => window.push_notification(Notification::success(format!("Sesión iniciada con {name}. Abriendo LoL…")), cx),
+                    Ok(Ok(())) => {
+                        let game = switcher::Game::from_product(&this.vault.read(cx).store.config.play_game);
+                        window.push_notification(Notification::success(format!("Sesión iniciada con {name}. Abriendo {}…", game.short())), cx);
+                        crate::val::link_after_login(this.vault.clone(), window, cx);
+                    }
                     Ok(Err(e)) => {
                         window.push_notification(
                             Notification::error(format!("No pude iniciar sesión por inyección ({e}). Entra a mano en el Riot Client.")),
@@ -167,6 +171,8 @@ impl MainScreen {
                 match result {
                     Err(e) => window.push_notification(Notification::error(e), cx),
                     Ok(()) => {
+                        // Cuando inicies sesión a mano, la cuenta se asocia sola.
+                        crate::val::link_after_login(this.vault.clone(), window, cx);
                         let copied = if acc.password.is_empty() { "" } else { " (la contraseña está copiada: pégala con Ctrl V)" };
                         this.guide = Some(format!("Inicia sesión con {}{copied}.", acc.username).into());
                         this.assist_login(acc, window, cx);

@@ -55,8 +55,13 @@ impl MainScreen {
         let valorant = cx.spawn_in(window, async move |_, cx| loop {
             cx.background_executor().timer(Duration::from_secs(5)).await;
             let alive = cx.update(|window, cx| {
-                if crate::val::active() && vault.read(cx).store.is_unlocked() {
-                    crate::val::read_current(vault.clone(), false, window, cx);
+                if vault.read(cx).store.is_unlocked() {
+                    if crate::val::active() {
+                        crate::val::read_current(vault.clone(), false, window, cx);
+                    } else {
+                        // Aunque no se juegue Valorant, el Riot Client dice el Riot ID de la cuenta.
+                        crate::val::link_current(vault.clone(), cx);
+                    }
                 }
             });
             if alive.is_err() {

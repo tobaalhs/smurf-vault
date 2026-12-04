@@ -281,6 +281,50 @@ impl Store {
         Ok(env)
     }
 
+    // ---------- cuenta con sesión en el Riot Client ----------
+
+    /// La cuenta guardada que corresponde a la sesión del Riot Client: por PUUID, si no por usuario
+    /// de login y si no por Riot ID (los dos últimos, solo si hay una sola que coincida).
+    pub fn find_riot_identity(&self, ident: &crate::switcher::RiotIdentity) -> Option<String> {
+        let accounts = &self.data()?.accounts;
+        let p = &ident.puuid;
+        if let Some(a) = accounts.iter().find(|a| a.owns_puuid(p) || a.valorant.as_ref().is_some_and(|v| &v.puuid == p)) {
+            return Some(a.id.clone());
+        }
+        let unique = |list: Vec<&Account>| (list.len() == 1).then(|| list[0].id.clone());
+        if !ident.username.is_empty() {
+            if let Some(id) = unique(accounts.iter().filter(|a| norm(&a.username) == norm(&ident.username)).collect()) {
+                return Some(id);
+            }
+        }
+        if ident.game_name.is_empty() {
+            return None;
+        }
+        unique(accounts.iter().filter(|a| norm(&a.game_name) == norm(&ident.game_name) && norm(&a.tag_line) == norm(&ident.tag_line)).collect())
+    }
+
+    /// Completa la cuenta con lo que dice el Riot Client: el Riot ID (si falta o cambió) y el PUUID
+    /// (si falta). Devuelve la cuenta y si cambió algo.
+    pub fn link_riot_identity(&mut self, ident: &crate::switcher::RiotIdentity) -> Result<Option<(String, bool)>, String> {
+        let Some(id) = self.find_riot_identity(ident) else { return Ok(None) };
+        let s = self.need()?;
+        let a = s.data.accounts.iter_mut().find(|a| a.id == id).ok_or("No existe esa cuenta")?;
+        let mut changed = false;
+        if !ident.game_name.is_empty() && (a.game_name != ident.game_name || a.tag_line != ident.tag_line) {
+            a.game_name = ident.game_name.clone();
+            a.tag_line = ident.tag_line.clone();
+            changed = true;
+        }
+        if a.puuid.is_none() {
+            a.puuid = Some(ident.puuid.clone());
+            changed = true;
+        }
+        if changed {
+            a.updated_at = Some(now_iso());
+        }
+        Ok(Some((id, changed)))
+    }
+
     // ---------- Valorant ----------
 
     /// La cuenta guardada de un PUUID de Riot (por su Valorant ya leído o la vinculada en el LoL) o,
@@ -714,6 +758,30 @@ mod tests {
         assert!(Opened::from_key(&env, k, sl).is_ok());
         store.disable_auto_unlock();
         assert!(!store.has_auto_unlock());
+        let _ = std::fs::remove_dir_all(&store.paths.dir);
+    }
+
+    #[test]
+    fn riot_client_session_completes_an_account_saved_only_with_username() {
+        use crate::switcher::RiotIdentity;
+        let mut store = temp_store("rc-identity");
+        store.finish_create(Opened::new_vault("clave-segura").unwrap()).unwrap();
+        let id = store.save_account(AccountInput { username: Some("Main_User".into()), password: Some("x".into()), ..Default::default() }).unwrap();
+        store.save_account(AccountInput { username: Some("otra".into()), ..Default::default() }).unwrap();
+        let ident = RiotIdentity { puuid: "P-9".into(), username: "main_user".into(), game_name: "Insomniac".into(), tag_line: "tobal".into() };
+        // Por usuario de login, sin importar mayúsculas: completa Riot ID y PUUID.
+        assert_eq!(store.link_riot_identity(&ident).unwrap(), Some((id.clone(), true)));
+        let a = store.data().unwrap().account(&id).unwrap().clone();
+        assert_eq!((a.riot_id().as_str(), a.puuid.as_deref()), ("Insomniac#tobal", Some("P-9")));
+        // La segunda vez ya está: no cambia nada.
+        assert_eq!(store.link_riot_identity(&ident).unwrap(), Some((id.clone(), false)));
+        // Si cambia el Riot ID, se reconoce por PUUID y se actualiza.
+        let renamed = RiotIdentity { game_name: "Nuevo".into(), tag_line: "LAS".into(), ..ident.clone() };
+        assert_eq!(store.link_riot_identity(&renamed).unwrap(), Some((id.clone(), true)));
+        assert_eq!(store.data().unwrap().account(&id).unwrap().riot_id(), "Nuevo#LAS");
+        // Una sesión de una cuenta que no está guardada no toca nada.
+        let other = RiotIdentity { puuid: "P-X".into(), username: "nadie".into(), game_name: "X".into(), tag_line: "Y".into() };
+        assert_eq!(store.link_riot_identity(&other).unwrap(), None);
         let _ = std::fs::remove_dir_all(&store.paths.dir);
     }
 }

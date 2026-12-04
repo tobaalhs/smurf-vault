@@ -89,14 +89,63 @@ pub fn rank_score(a: &Account) -> i64 {
     info(a).map(|v| v.tier * 1000 + v.rr).unwrap_or(-1)
 }
 
+/// Asocia la cuenta con sesión en el Riot Client a la de la bóveda (Riot ID y PUUID que falten).
+/// Si cambió algo, se guarda; devuelve la cuenta asociada.
+fn link_identity(vault: &Entity<Vault>, ident: &sv_core::switcher::RiotIdentity, cx: &mut App) -> Option<String> {
+    let res = vault.update(cx, |v, cx| {
+        let found = v.store.link_riot_identity(ident);
+        if let Ok(Some((_, true))) = &found {
+            let _ = v.store.persist();
+            v.flush_upload();
+            cx.notify();
+        }
+        found
+    });
+    res.ok().flatten().map(|(id, _)| id)
+}
+
+/// Lee quién tiene la sesión en el Riot Client y la asocia a su cuenta (sin abrir ningún juego).
+pub fn link_current(vault: Entity<Vault>, cx: &mut App) {
+    let work = cx.background_spawn(async { sv_core::switcher::riot_client_identity() });
+    cx.spawn(async move |cx| {
+        if let Some(ident) = work.await {
+            let _ = cx.update(|cx| link_identity(&vault, &ident, cx));
+        }
+    })
+    .detach();
+}
+
+/// Después de iniciar sesión con Jugar: espera a que el Riot Client tenga la sesión (hasta 60 s) y
+/// la asocia a esa cuenta. En el modo Valorant, además lee su rango.
+pub fn link_after_login(vault: Entity<Vault>, window: &mut Window, cx: &mut App) {
+    window
+        .spawn(cx, async move |cx| {
+            for _ in 0..30 {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let ident = cx.background_executor().spawn(async { sv_core::switcher::riot_client_identity() }).await;
+                let Some(ident) = ident else { continue };
+                let _ = cx.update(|window, cx| {
+                    link_identity(&vault, &ident, cx);
+                    if active() {
+                        read_current(vault.clone(), false, window, cx);
+                    }
+                });
+                return;
+            }
+        })
+        .detach();
+}
+
 /// Lee la cuenta con sesión en el Riot Client y la guarda en su cuenta (si está en la bóveda).
 /// `manual` avisa el resultado; si no, es silenciosa.
 pub fn read_current(vault: Entity<Vault>, manual: bool, window: &mut Window, cx: &mut App) {
-    let work = cx.background_spawn(async move { valorant::read_current(None) });
+    let work = cx.background_spawn(async move { (valorant::read_current(None), sv_core::switcher::riot_client_identity()) });
     window
         .spawn(cx, async move |cx| {
-            let res = work.await;
+            let (res, ident) = work.await;
             cx.update(|window, cx| {
+                // Primero se asocia la cuenta (por PUUID, usuario de login o Riot ID del Riot Client).
+                let linked = ident.as_ref().and_then(|i| link_identity(&vault, i, cx));
                 let (puuid, info) = match res {
                     Ok(r) => r,
                     Err(e) => {
@@ -109,7 +158,7 @@ pub fn read_current(vault: Entity<Vault>, manual: bool, window: &mut Window, cx:
                     }
                 };
                 let name = format!("{}#{}", info.game_name, info.tag_line);
-                let mut id = vault.read(cx).store.find_valorant(&puuid, &info.game_name, &info.tag_line);
+                let mut id = linked.or_else(|| vault.read(cx).store.find_valorant(&puuid, &info.game_name, &info.tag_line));
                 // Solo en desarrollo: SV_DEV_VALORANT pone lo leído en la primera cuenta de la bóveda de
                 // prueba (para ver el modo Valorant con datos reales).
                 #[cfg(debug_assertions)]
