@@ -355,8 +355,11 @@ pub fn auto_login(username: &str, password: &str, on_step: &dyn Fn(Step)) -> Res
         // 7) Rellenar usuario y contraseña, y enviar el formulario.
         on_step(Step::Type);
         let fill = format!("globalThis.__leagueAccountsLogin.fill(...{})", json!([username, password]));
-        if c.eval(&fill, Duration::from_secs(15))? != Value::Bool(true) {
-            return Err(err("No se pudieron rellenar las credenciales"));
+        match c.eval(&fill, Duration::from_secs(15))? {
+            Value::Bool(true) => {}
+            // El script dice en qué paso falló (cambió algo del cliente de Riot).
+            Value::String(reason) => return Err(err(&format!("No se pudieron rellenar las credenciales: {reason}"))),
+            _ => return Err(err("No se pudieron rellenar las credenciales")),
         }
         if c.eval("globalThis.__leagueAccountsLogin.submit()", Duration::from_secs(15))? != Value::Bool(true) {
             return Err(err("No se pudo enviar el formulario"));
